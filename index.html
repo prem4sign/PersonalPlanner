@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#15191a" />
+  <title>Daylight — Daily planner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#" aria-label="Daylight home"><span class="brand-icon">✳</span><span>daylight</span></a>
+      <div class="side-label">YOUR SPACE</div>
+      <button class="nav-link active" data-view="today"><span class="nav-icon">▦</span> Today</button>
+      <button class="nav-link" data-view="settings"><span class="nav-icon">⚙</span> Settings</button>
+      <div class="sidebar-note"><span class="note-sun">☼</span><p>Small steps add up.<br><strong>Show up for yourself.</strong></p></div>
+      <div class="side-footer"><span class="avatar">Y</span><span>Your personal space</span></div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar"><div class="breadcrumb">My space <span>/</span> <strong id="breadcrumb-current">Today</strong></div><button class="settings-shortcut" id="settings-shortcut" aria-label="Open settings">⚙</button></header>
+      <section id="today-view" class="view">
+        <div class="page-heading"><h1 class="today-title" id="today-date"></h1></div>
+        <section class="progress-card"><div class="progress-copy"><div><span class="progress-label">TODAY'S PROGRESS</span><div class="progress-number"><strong id="progress-count">0</strong><span id="progress-total">/ 0 completed</span></div></div></div><div class="progress-track"><div id="progress-fill"></div></div></section>
+        <div id="sections" class="sections"></div>
+        <footer class="page-footer">Made for a more intentional day <span>✳</span></footer>
+      </section>
+
+      <section id="settings-view" class="view hidden">
+        <div class="page-heading settings-heading"><div><p class="eyebrow">MAKE IT YOURS</p><h1>Your daily <span>checklist.</span></h1><p class="subheading">Choose the small actions you want to see each day.</p></div></div>
+        <div class="settings-info"><span>✳</span><p>Your changes show up on your daily planner right away.</p></div>
+        <div id="settings-sections" class="settings-sections"></div>
+        <footer class="page-footer">Made for a more intentional day <span>✳</span></footer>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
