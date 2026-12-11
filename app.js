@@ -5,18 +5,10 @@ const categories = [
 ];
 const STORAGE_KEY = 'daylight-planner-v1';
 const dayKey = localDateKey(new Date());
-const cloudConfig = window.PLANNER_SUPABASE_CONFIG || {};
-const cloudReady = typeof window.supabase?.createClient === 'function'
-  && /^https:\/\//.test(cloudConfig.url || '')
-  && !!cloudConfig.anonKey
-  && !String(cloudConfig.url).includes('YOUR_')
-  && !String(cloudConfig.anonKey).includes('YOUR_');
-const cloud = cloudReady ? window.supabase.createClient(cloudConfig.url, cloudConfig.anonKey) : null;
 let state = loadState();
 let openSections = new Set(['health', 'wealth', 'career']);
-let activeUserId = null;
 let cloudSaveTimer;
-let syncSequence = 0;
+let remoteStorageAvailable = false;
 
 function localDateKey(date) {
   const y = date.getFullYear(), m = String(date.getMonth() + 1).padStart(2, '0'), d = String(date.getDate()).padStart(2, '0');
@@ -46,47 +38,48 @@ function loadState() {
 function saveState() {
   state.day = dayKey;
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  if (activeUserId && cloud) {
-    setSyncStatus('Saving to your account…');
+  if (remoteStorageAvailable) {
+    setSyncStatus('Saving to your private Vercel file…');
     clearTimeout(cloudSaveTimer);
-    cloudSaveTimer = setTimeout(() => pushCloudState(activeUserId), 450);
+    cloudSaveTimer = setTimeout(pushRemoteState, 450);
   } else {
-    setSyncStatus(cloudReady ? 'Saved on this device' : 'Saved on this device · cloud setup needed');
+    setSyncStatus('Saved on this device');
   }
 }
 function setSyncStatus(message) { document.getElementById('sync-status').textContent = message; }
-async function pushCloudState(userId) {
-  const sequence = ++syncSequence;
+async function pushRemoteState() {
   const snapshot = JSON.parse(JSON.stringify(state));
-  const { error } = await cloud.from('planner_data').upsert({ user_id: userId, data: snapshot, updated_at: new Date().toISOString() });
-  if (sequence !== syncSequence || activeUserId !== userId) return;
-  setSyncStatus(error ? 'Cloud save failed · local copy kept' : 'Synced to your account');
-  if (error) console.error('Cloud save failed:', error.message);
-}
-async function loadCloudState(user) {
-  if (!cloud || !user || activeUserId === user.id) return;
-  activeUserId = user.id;
-  const sequence = ++syncSequence;
-  setSyncStatus('Loading your planner…');
-  document.getElementById('account-button').textContent = 'Sign out';
-  document.getElementById('auth-form').classList.add('hidden');
-  const { data: record, error } = await cloud.from('planner_data').select('data').eq('user_id', user.id).maybeSingle();
-  if (sequence !== syncSequence || activeUserId !== user.id) return;
-  if (error) {
-    setSyncStatus('Could not load cloud data · local copy kept');
-    console.error('Cloud load failed:', error.message);
-    return;
+  try {
+    const response = await fetch('/api/planner', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+    if (!response.ok) throw new Error(`Save returned ${response.status}`);
+    setSyncStatus('Saved to your private Vercel file');
+  } catch (error) {
+    setSyncStatus('Cloud save failed · local copy kept');
+    console.error('Vercel file save failed:', error);
   }
-  if (record?.data) {
-    state = normalizeState(record.data);
-    if (state.day !== dayKey) { state.completed = {}; state.day = dayKey; }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    renderPlanner();
-    renderSettings();
-    if (record.data.day !== dayKey) await pushCloudState(user.id);
-    else setSyncStatus('Synced to your account');
-  } else {
-    await pushCloudState(user.id);
+}
+async function initializeRemoteStorage() {
+  if (location.protocol === 'file:') return;
+  setSyncStatus('Checking private Vercel storage…');
+  try {
+    const response = await fetch('/api/planner', { cache: 'no-store' });
+    if (!response.ok) throw new Error(`Load returned ${response.status}`);
+    const payload = await response.json();
+    remoteStorageAvailable = true;
+    if (payload.planner) {
+      state = normalizeState(payload.planner);
+      if (state.day !== dayKey) { state.completed = {}; state.day = dayKey; }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      renderPlanner();
+      renderSettings();
+      setSyncStatus('Synced from your private Vercel file');
+      if (payload.planner.day !== dayKey) await pushRemoteState();
+    } else {
+      await pushRemoteState();
+    }
+  } catch (error) {
+    setSyncStatus('Private storage not connected · saved on this device');
+    console.info('Vercel private storage is not available yet:', error.message);
   }
 }
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
@@ -118,39 +111,7 @@ function renderSettings() {
   root.querySelectorAll('[data-add-form]').forEach(form => form.addEventListener('submit', event => { event.preventDefault(); const input = form.querySelector('input'), task = input.value.trim(); if (!task) return; const id = form.dataset.addForm; if (!state.tasks[id].includes(task)) state.tasks[id].push(task); input.value = ''; saveState(); renderSettings(); renderPlanner(); }));
 }
 function showView(name) { document.getElementById('today-view').classList.toggle('hidden', name !== 'today'); document.getElementById('settings-view').classList.toggle('hidden', name !== 'settings'); document.getElementById('breadcrumb-current').textContent = name === 'today' ? 'Today' : 'Settings'; document.querySelectorAll('.nav-link').forEach(button => button.classList.toggle('active', button.dataset.view === name)); }
-function configureAuth() {
-  const button = document.getElementById('account-button');
-  const form = document.getElementById('auth-form');
-  if (!cloudReady) setSyncStatus('Saved on this device · cloud setup needed');
-  button.addEventListener('click', async () => {
-    if (!cloudReady) { setSyncStatus('Add your Supabase URL and public key to supabase-config.js'); return; }
-    if (activeUserId) {
-      const { error } = await cloud.auth.signOut();
-      if (error) setSyncStatus('Sign out failed');
-      else { activeUserId = null; syncSequence++; button.textContent = 'Sign in to sync'; setSyncStatus('Saved on this device'); }
-      return;
-    }
-    form.classList.toggle('hidden');
-    document.getElementById('auth-email').focus();
-  });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const email = document.getElementById('auth-email').value.trim();
-    setSyncStatus('Sending sign-in link…');
-    const { error } = await cloud.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
-    setSyncStatus(error ? 'Could not send sign-in link' : 'Check your email for the sign-in link');
-    if (error) console.error('Sign-in failed:', error.message);
-  });
-  if (cloud) {
-    cloud.auth.onAuthStateChange((_event, session) => { if (session?.user) void loadCloudState(session.user); });
-    cloud.auth.getSession().then(({ data, error }) => {
-      if (error) { setSyncStatus('Could not check sign-in'); return; }
-      if (data.session?.user) void loadCloudState(data.session.user);
-      else button.textContent = 'Sign in to sync';
-    });
-  }
-}
 document.querySelectorAll('.nav-link').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
 document.getElementById('settings-shortcut').addEventListener('click', () => showView('settings'));
 document.getElementById('today-date').textContent = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
-renderPlanner(); renderSettings(); configureAuth();
+renderPlanner(); renderSettings(); void initializeRemoteStorage();
