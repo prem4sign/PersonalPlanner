@@ -5,10 +5,17 @@ const categories = [
 ];
 const STORAGE_KEY = 'daylight-planner-v1';
 const dayKey = localDateKey(new Date());
+const supabaseConfig = window.PLANNER_SUPABASE_CONFIG || {};
+const supabaseReady = typeof window.supabase?.createClient === 'function'
+  && /^https:\/\//.test(supabaseConfig.url || '')
+  && !!supabaseConfig.publishableKey
+  && !String(supabaseConfig.publishableKey).includes('YOUR_');
+const supabase = supabaseReady ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.publishableKey) : null;
 let state = loadState();
 let openSections = new Set(['health', 'wealth', 'career']);
 let cloudSaveTimer;
-let remoteStorageAvailable = false;
+let activeUserId = null;
+let cloudRequestId = 0;
 
 function localDateKey(date) {
   const y = date.getFullYear(), m = String(date.getMonth() + 1).padStart(2, '0'), d = String(date.getDate()).padStart(2, '0');
@@ -38,48 +45,83 @@ function loadState() {
 function saveState() {
   state.day = dayKey;
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  if (remoteStorageAvailable) {
-    setSyncStatus('Saving to your private Vercel file…');
+  if (activeUserId && supabase) {
+    setSyncStatus('Saving to your Supabase account…');
     clearTimeout(cloudSaveTimer);
-    cloudSaveTimer = setTimeout(pushRemoteState, 450);
+    cloudSaveTimer = setTimeout(() => pushCloudState(activeUserId), 450);
   } else {
     setSyncStatus('Saved on this device');
   }
 }
 function setSyncStatus(message) { document.getElementById('sync-status').textContent = message; }
-async function pushRemoteState() {
+async function pushCloudState(userId) {
+  const requestId = ++cloudRequestId;
   const snapshot = JSON.parse(JSON.stringify(state));
-  try {
-    const response = await fetch('/api/planner', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
-    if (!response.ok) throw new Error(`Save returned ${response.status}`);
-    setSyncStatus('Saved to your private Vercel file');
-  } catch (error) {
-    setSyncStatus('Cloud save failed · local copy kept');
-    console.error('Vercel file save failed:', error);
+  const { error } = await supabase.from('planner_data').upsert({ user_id: userId, data: snapshot, updated_at: new Date().toISOString() });
+  if (requestId !== cloudRequestId || activeUserId !== userId) return;
+  setSyncStatus(error ? 'Supabase save failed · local copy kept' : 'Synced to Supabase');
+  if (error) console.error('Supabase save failed:', error.message);
+}
+async function loadCloudState(user) {
+  if (!supabase || !user || activeUserId === user.id) return;
+  activeUserId = user.id;
+  const requestId = ++cloudRequestId;
+  setSyncStatus('Loading your Supabase planner…');
+  document.getElementById('account-button').textContent = 'Sign out';
+  document.getElementById('auth-form').classList.add('hidden');
+  const { data: record, error } = await supabase.from('planner_data').select('data').eq('user_id', user.id).maybeSingle();
+  if (requestId !== cloudRequestId || activeUserId !== user.id) return;
+  if (error) {
+    setSyncStatus('Could not load Supabase data · local copy kept');
+    console.error('Supabase load failed:', error.message);
+    return;
+  }
+  if (record?.data) {
+    state = normalizeState(record.data);
+    const needsSave = state.day !== dayKey;
+    if (needsSave) { state.completed = {}; state.day = dayKey; }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    renderPlanner();
+    renderSettings();
+    if (needsSave) await pushCloudState(user.id);
+    else setSyncStatus('Synced to Supabase');
+  } else {
+    await pushCloudState(user.id);
   }
 }
-async function initializeRemoteStorage() {
-  if (location.protocol === 'file:') return;
-  setSyncStatus('Checking private Vercel storage…');
-  try {
-    const response = await fetch('/api/planner', { cache: 'no-store' });
-    if (!response.ok) throw new Error(`Load returned ${response.status}`);
-    const payload = await response.json();
-    remoteStorageAvailable = true;
-    if (payload.planner) {
-      state = normalizeState(payload.planner);
-      if (state.day !== dayKey) { state.completed = {}; state.day = dayKey; }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      renderPlanner();
-      renderSettings();
-      setSyncStatus('Synced from your private Vercel file');
-      if (payload.planner.day !== dayKey) await pushRemoteState();
-    } else {
-      await pushRemoteState();
+function configureSupabaseAuth() {
+  const button = document.getElementById('account-button');
+  const form = document.getElementById('auth-form');
+  if (!supabaseReady) setSyncStatus('Saved on this device · Supabase key needed');
+  button.addEventListener('click', async () => {
+    if (!supabaseReady) { setSyncStatus('Add the Supabase publishable key in supabase-config.js'); return; }
+    if (activeUserId) {
+      const { error } = await supabase.auth.signOut();
+      if (error) setSyncStatus('Sign out failed');
+      else { activeUserId = null; cloudRequestId++; button.textContent = 'Sign in to sync'; setSyncStatus('Saved on this device'); }
+      return;
     }
-  } catch (error) {
-    setSyncStatus('Private storage not connected · saved on this device');
-    console.info('Vercel private storage is not available yet:', error.message);
+    form.classList.toggle('hidden');
+    document.getElementById('auth-email').focus();
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const email = document.getElementById('auth-email').value.trim();
+    setSyncStatus('Sending sign-in link…');
+    const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
+    setSyncStatus(error ? 'Could not send sign-in link' : 'Check your email for the sign-in link');
+    if (error) console.error('Supabase sign-in failed:', error.message);
+  });
+  if (supabase) {
+    supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) void loadCloudState(session.user);
+      else if (activeUserId) { activeUserId = null; cloudRequestId++; button.textContent = 'Sign in to sync'; setSyncStatus('Saved on this device'); }
+    });
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) { setSyncStatus('Could not check Supabase sign-in'); return; }
+      if (data.session?.user) void loadCloudState(data.session.user);
+      else button.textContent = 'Sign in to sync';
+    });
   }
 }
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
@@ -114,4 +156,4 @@ function showView(name) { document.getElementById('today-view').classList.toggle
 document.querySelectorAll('.nav-link').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
 document.getElementById('settings-shortcut').addEventListener('click', () => showView('settings'));
 document.getElementById('today-date').textContent = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
-renderPlanner(); renderSettings(); void initializeRemoteStorage();
+renderPlanner(); renderSettings(); configureSupabaseAuth();

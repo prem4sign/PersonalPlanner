@@ -1,19 +1,17 @@
 # Daylight — Daily Planner
 
-A responsive daily planner with editable Health, Getting Rich, and Career checklists. On Vercel, the planner can keep one durable `planner.json` file in a **private Vercel Blob store**. A local browser copy is also kept as a fallback.
+A responsive daily planner with editable Health, Getting Rich, and Career checklists. Planner settings and daily completions are stored as JSON in Supabase and sync between devices when signed in. A local browser copy remains available as a fallback.
 
-## Enable private Vercel storage
+## Connect Supabase
 
-1. In the Vercel project, open **Security → Deployment Protection** and select **Vercel Authentication** with **All Deployments**. This keeps the app and its API limited to people who have access to your Vercel project.
-2. Open **Storage**, create a **private** Blob store, and connect it to this project. Vercel adds the `BLOB_READ_WRITE_TOKEN` needed by the server function.
-3. Deploy this project. The first load creates `planner.json`; later visits read and update that same file.
+1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) once in the SQL Editor. It creates one JSONB planner record per signed-in user, grants only the required signed-in table operations, and enables row-level security.
+2. In **Project Settings → API Keys** (or **Connect**), copy the project URL and **publishable key** (`sb_publishable_…`). Never use a secret/service-role key in the browser.
+3. Add the publishable key to `supabase-config.js`. The project URL is already filled in.
+4. In **Authentication → URL Configuration**, add your deployed Vercel URL to the allowed redirect URLs. Add `http://localhost:8765` for local preview.
+5. Deploy the updated app. Use **Sign in to sync** and enter the same email on each device. Supabase sends a magic link; after the first user is created, you can disable new signups in Supabase Auth if only your account should be able to sign in.
 
-The JSON file lives in Vercel Blob storage, not in the deployed source directory. Vercel deployments are read-only and function filesystem writes are temporary, so a file placed beside the app would not be durable. Private Blob reads and writes are served by the `/api/planner` function.
+The browser key is public by design. The row-level security policies ensure a signed-in account can read and change only its own planner record. Table grants and RLS are separate controls, so both are configured in the SQL file.
 
-Your planner data is not a public Blob. Also keep Deployment Protection set to **All Deployments** so other people cannot open the app or call its API. A private GitHub repository alone does not restrict access to the deployed site.
+## Run locally
 
-## Local use
-
-Open `index.html` for local-only use. For full API behavior, deploy to Vercel with a connected private Blob store. Until the API is available, the app saves to the current browser's local storage.
-
-Checklist setup and today's completions are stored together as JSON. Daily completion resets when the local date changes; checklist items stay saved.
+Serve this folder over HTTP (for example, `python -m http.server 8765`) and open `http://localhost:8765`. Opening `index.html` as a `file://` URL still supports local-only use, but email redirects require an HTTP URL configured in Supabase.
