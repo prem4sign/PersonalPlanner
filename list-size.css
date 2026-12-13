@@ -1,0 +1,17 @@
+.task-row {
+  min-height: 48px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.edit-item input,
+.add-row input {
+  font-size: 14px;
+}
+
+@media (max-width: 620px) {
+  .task-row {
+    min-height: 46px;
+    font-size: 14px;
+  }
+}
