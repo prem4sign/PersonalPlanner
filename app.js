@@ -10,7 +10,7 @@ const supabaseReady = typeof window.supabase?.createClient === 'function'
   && /^https:\/\//.test(supabaseConfig.url || '')
   && !!supabaseConfig.publishableKey
   && !String(supabaseConfig.publishableKey).includes('YOUR_');
-const supabase = supabaseReady ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.publishableKey) : null;
+const supabaseClient = supabaseReady ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.publishableKey) : null;
 let state = loadState();
 let openSections = new Set(['health', 'wealth', 'career']);
 let cloudSaveTimer;
@@ -45,7 +45,7 @@ function loadState() {
 function saveState() {
   state.day = dayKey;
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  if (activeUserId && supabase) {
+  if (activeUserId && supabaseClient) {
     setSyncStatus('Saving to your Supabase account…');
     clearTimeout(cloudSaveTimer);
     cloudSaveTimer = setTimeout(() => pushCloudState(activeUserId), 450);
@@ -57,19 +57,19 @@ function setSyncStatus(message) { document.getElementById('sync-status').textCon
 async function pushCloudState(userId) {
   const requestId = ++cloudRequestId;
   const snapshot = JSON.parse(JSON.stringify(state));
-  const { error } = await supabase.from('planner_data').upsert({ user_id: userId, data: snapshot, updated_at: new Date().toISOString() });
+  const { error } = await supabaseClient.from('planner_data').upsert({ user_id: userId, data: snapshot, updated_at: new Date().toISOString() });
   if (requestId !== cloudRequestId || activeUserId !== userId) return;
   setSyncStatus(error ? 'Supabase save failed · local copy kept' : 'Synced to Supabase');
   if (error) console.error('Supabase save failed:', error.message);
 }
 async function loadCloudState(user) {
-  if (!supabase || !user || activeUserId === user.id) return;
+  if (!supabaseClient || !user || activeUserId === user.id) return;
   activeUserId = user.id;
   const requestId = ++cloudRequestId;
   setSyncStatus('Loading your Supabase planner…');
   document.getElementById('account-button').textContent = 'Sign out';
   document.getElementById('auth-form').classList.add('hidden');
-  const { data: record, error } = await supabase.from('planner_data').select('data').eq('user_id', user.id).maybeSingle();
+  const { data: record, error } = await supabaseClient.from('planner_data').select('data').eq('user_id', user.id).maybeSingle();
   if (requestId !== cloudRequestId || activeUserId !== user.id) return;
   if (error) {
     setSyncStatus('Could not load Supabase data · local copy kept');
@@ -96,7 +96,7 @@ function configureSupabaseAuth() {
   button.addEventListener('click', async () => {
     if (!supabaseReady) { setSyncStatus('Add the Supabase publishable key in supabase-config.js'); return; }
     if (activeUserId) {
-      const { error } = await supabase.auth.signOut();
+      const { error } = await supabaseClient.auth.signOut();
       if (error) setSyncStatus('Sign out failed');
       else { activeUserId = null; cloudRequestId++; button.textContent = 'Sign in to sync'; setSyncStatus('Saved on this device'); }
       return;
@@ -108,16 +108,16 @@ function configureSupabaseAuth() {
     event.preventDefault();
     const email = document.getElementById('auth-email').value.trim();
     setSyncStatus('Sending sign-in link…');
-    const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
+    const { error } = await supabaseClient.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
     setSyncStatus(error ? 'Could not send sign-in link' : 'Check your email for the sign-in link');
     if (error) console.error('Supabase sign-in failed:', error.message);
   });
-  if (supabase) {
-    supabase.auth.onAuthStateChange((_event, session) => {
+  if (supabaseClient) {
+    supabaseClient.auth.onAuthStateChange((_event, session) => {
       if (session?.user) void loadCloudState(session.user);
       else if (activeUserId) { activeUserId = null; cloudRequestId++; button.textContent = 'Sign in to sync'; setSyncStatus('Saved on this device'); }
     });
-    supabase.auth.getSession().then(({ data, error }) => {
+    supabaseClient.auth.getSession().then(({ data, error }) => {
       if (error) { setSyncStatus('Could not check Supabase sign-in'); return; }
       if (data.session?.user) void loadCloudState(data.session.user);
       else button.textContent = 'Sign in to sync';
